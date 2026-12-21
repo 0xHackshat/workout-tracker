@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Circular Workout Tracker</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-view="daily">
+
+  <!-- Shared SVG status patterns (referenced by every circular view) -->
+  <svg class="defs-only" width="0" height="0" aria-hidden="true" focusable="false">
+    <defs>
+      <!-- Complete: blue diagonal lines -->
+      <pattern id="pat-complete" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+        <rect width="8" height="8" fill="#dbeafe"/>
+        <line x1="4" y1="0" x2="4" y2="8" stroke="#2563eb" stroke-width="3"/>
+      </pattern>
+      <!-- Missed: red cross-hatch -->
+      <pattern id="pat-missed" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+        <rect width="8" height="8" fill="#fee2e2"/>
+        <line x1="4" y1="0" x2="4" y2="8" stroke="#dc2626" stroke-width="1.8"/>
+        <line x1="0" y1="4" x2="8" y2="4" stroke="#dc2626" stroke-width="1.8"/>
+      </pattern>
+      <!-- Skipped: pink dots -->
+      <pattern id="pat-skipped" width="8" height="8" patternUnits="userSpaceOnUse">
+        <rect width="8" height="8" fill="#fce7f3"/>
+        <circle cx="2" cy="2" r="1.8" fill="#ec4899"/>
+        <circle cx="6" cy="6" r="1.8" fill="#ec4899"/>
+      </pattern>
+    </defs>
+  </svg>
+
+  <header class="app-header" id="appHeader">
+    <div class="status-bar" id="statusBar" role="radiogroup" aria-label="Status applied when you click a workout sector">
+      <button type="button" class="status-btn" role="radio" data-status="complete" aria-checked="true">
+        <span class="swatch"></span><span class="label">Complete</span><span class="check" aria-hidden="true">&#10003;</span>
+      </button>
+      <button type="button" class="status-btn" role="radio" data-status="missed" aria-checked="false">
+        <span class="swatch"></span><span class="label">Missed</span><span class="check" aria-hidden="true">&#10003;</span>
+      </button>
+      <button type="button" class="status-btn" role="radio" data-status="skipped" aria-checked="false">
+        <span class="swatch"></span><span class="label">Skipped</span><span class="check" aria-hidden="true">&#10003;</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="app-main">
+
+    <div class="toolbar" id="toolbar"></div>
+
+    <div class="stage" id="stage" aria-live="polite"></div>
+
+    <!-- Daily view only: workout management -->
+    <section class="manager" id="manager" aria-labelledby="managerTitle">
+      <div class="manager-head">
+        <h2 id="managerTitle">Workouts</h2>
+        <button type="button" class="primary" id="doneBtn">Done</button>
+        <p class="hint" id="managerHint"></p>
+      </div>
+      <form id="addForm" class="add-form" autocomplete="off">
+        <input type="text" id="newWorkout" maxlength="60" placeholder="New workout name" aria-label="New workout name">
+        <button type="submit" class="primary">Add workout</button>
+      </form>
+      <ol class="workout-list" id="workoutList"></ol>
+    </section>
+  </main>
+
+  <div id="tooltip" class="tooltip" role="tooltip"></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
