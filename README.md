@@ -1,2 +1,2 @@
-# workout-tracke
+# workout-tracker
 a circular workout tracker
