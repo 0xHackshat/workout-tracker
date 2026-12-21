@@ -19,7 +19,7 @@
   const GIST_META_KEY = 'circularWorkoutTracker.gist.v1';
   const GIST_FILENAME = 'circular-workout-tracker.json';
   const GIST_CONFIG = {
-    gistId: '8c785a89c00e5a1cd69edc2887151997', // Optional default Gist ID for Step 3 (can also be set per-device)
+    gistId: '', // Optional default Gist ID (can also be set per-device)
     debounceMs: 1200,
   };
 
@@ -29,6 +29,7 @@
     missed:   { label: 'Missed',   fill: 'url(#pat-missed)',   solid: '#dc2626' },
     skipped:  { label: 'Skipped',  fill: 'url(#pat-skipped)',  solid: '#ec4899' },
   };
+  const PRIORITY_LABELS = { 1: '1x Normal', 2: '2x High', 3: '3x Critical' };
   const NEUTRAL = '#eef1f5';
   const NEUTRAL_Y = '#e6eaf0';
   const VIEWS = ['daily', 'monthly', 'yearly'];
@@ -46,6 +47,10 @@
   const f = n => Math.round(n * 100) / 100;
   const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
   const trunc = (s, n) => (s.length > n ? s.slice(0, Math.max(1, n - 1)).trimEnd() + '…' : s);
+  const normPriority = v => {
+    const n = Number(v);
+    return Number.isInteger(n) ? clamp(n, 1, 3) : 1;
+  };
 
   /* ---------- 2. DateUtil ---------- */
 
@@ -82,7 +87,7 @@
       token: '',
       lastSyncedAt: null,
       remoteUpdatedAt: null,
-      status: 'idle', // idle | syncing | synced | error
+      status: 'idle',
       lastError: '',
     };
     let pushTimer = null;
@@ -263,7 +268,7 @@
       const names = ['Morning Run', 'Strength Training', 'Yoga & Stretching', 'Core Workout', 'Cycling'];
       return {
         version: 1,
-        workouts: names.map(name => ({ id: uid(), name })),
+        workouts: names.map(name => ({ id: uid(), name, priority: 1 })),
         records: {},
         prefs: { view: 'daily', date: today, viewYear: p.y, viewMonth: p.m, status: 'complete' },
       };
@@ -283,7 +288,7 @@
           const name = typeof w.name === 'string' ? w.name.trim().slice(0, 60) : '';
           if (!id || !name || seen.has(id) || BAD_KEYS.includes(id)) return;
           seen.add(id);
-          workouts.push({ id, name });
+          workouts.push({ id, name, priority: normPriority(w.priority) });
         });
       } else {
         workouts = d.workouts;
@@ -388,10 +393,10 @@
       save({ sync: true });
     }
 
-    function addWorkout(name) {
+    function addWorkout(name, priority = 1) {
       const clean = String(name).trim().slice(0, 60);
       if (!clean) return null;
-      const w = { id: uid(), name: clean };
+      const w = { id: uid(), name: clean, priority: normPriority(priority) };
       state.workouts.push(w);
       save({ sync: true });
       return w;
@@ -402,6 +407,14 @@
       const clean = String(name).trim().slice(0, 60);
       if (!w || !clean) return false;
       w.name = clean;
+      save({ sync: true });
+      return true;
+    }
+
+    function setPriority(id, priority) {
+      const w = state.workouts.find(x => x.id === id);
+      if (!w) return false;
+      w.priority = normPriority(priority);
       save({ sync: true });
       return true;
     }
@@ -435,7 +448,7 @@
       set onSaveError(fn) { onSaveError = fn; },
       set onMutate(fn) { onMutate = fn; },
       load, reloadData, save, sanitize, dataPayload, applyRemoteData,
-      getStatus, setStatus, addWorkout, renameWorkout, moveWorkout, removeWorkout,
+      getStatus, setStatus, addWorkout, renameWorkout, setPriority, moveWorkout, removeWorkout,
       replaceAll, reset, exportJSON,
     };
   })();
@@ -445,13 +458,35 @@
   function dayAgg(iso) {
     const { workouts } = Store.state;
     const counts = { complete: 0, missed: 0, skipped: 0 };
-    workouts.forEach(w => { const s = Store.getStatus(iso, w.id); if (s) counts[s]++; });
+    const scores = { complete: 0, missed: 0, skipped: 0 };
+    let totalWeight = 0;
+
+    workouts.forEach(w => {
+      const p = normPriority(w.priority);
+      totalWeight += p;
+      const s = Store.getStatus(iso, w.id);
+      if (!s) return;
+      counts[s]++;
+      if (s === 'complete') {
+        scores.complete += p;
+      } else if (s === 'missed') {
+        scores.missed += p * 1.35;
+      } else if (s === 'skipped') {
+        // High-priority skips push red weight harder than lower-priority misses
+        scores.skipped += p;
+        scores.missed += p * (p >= 2 ? 1.5 : 0.6);
+      }
+    });
+
     const marked = counts.complete + counts.missed + counts.skipped;
     if (!marked) return { status: null, alpha: 1, counts, total: workouts.length };
+
     let dom = 'complete';
-    STATUSES.forEach(s => { if (counts[s] > counts[dom]) dom = s; });
-    const total = workouts.length || 1;
-    return { status: dom, alpha: 0.6 + 0.4 * (counts[dom] / total), counts, total: workouts.length };
+    STATUSES.forEach(s => { if (scores[s] > scores[dom]) dom = s; });
+
+    const denom = totalWeight || 1;
+    const alpha = clamp(0.55 + 0.45 * (scores[dom] / denom), 0.55, 1);
+    return { status: dom, alpha, counts, total: workouts.length };
   }
   const countsText = c => `${c.complete} complete · ${c.missed} missed · ${c.skipped} skipped`;
   const statusLabel = s => (s ? STATUS_META[s].label : 'Not marked');
@@ -514,7 +549,7 @@
     workouts.forEach((w, i) => {
       const rOut = R - i * band, rIn = rOut - band;
       const st = Store.getStatus(date, w.id);
-      const tip = `${w.name}\n${DateUtil.short(date)} — ${statusLabel(st)}`;
+      const tip = `${w.name} (${PRIORITY_LABELS[normPriority(w.priority)]})\n${DateUtil.short(date)} — ${statusLabel(st)}`;
       s += `<path class="cell" d="${Geo.sector(0, 0, rIn, rOut, 0, 90)}" fill="${paint(st)}" data-action="mark" data-wid="${esc(w.id)}" ` +
            `data-tip="${esc(tip)}" tabindex="0" role="button" aria-label="${esc(w.name + ': ' + statusLabel(st) + '. Activate to apply ' + STATUS_META[prefs.status].label)}"/>`;
     });
@@ -683,6 +718,13 @@
     </div>`;
   }
 
+  function priorityOptions(selected) {
+    const cur = normPriority(selected);
+    return [1, 2, 3].map(p =>
+      `<option value="${p}"${p === cur ? ' selected' : ''}>${PRIORITY_LABELS[p]}</option>`
+    ).join('');
+  }
+
   function managerListMarkup() {
     const { workouts, prefs } = Store.state;
     if (!workouts.length) return '<li class="empty">No workouts yet. Add your first one above.</li>';
@@ -694,6 +736,7 @@
       return `<li data-id="${esc(w.id)}">
         <span class="idx">${i + 1}</span>
         <input class="name-input" type="text" value="${esc(w.name)}" maxlength="60" aria-label="Workout name">
+        <select class="prio-select" aria-label="Priority for ${esc(w.name)}">${priorityOptions(w.priority)}</select>
         ${chip}
         <span class="row-actions">
           <button type="button" data-act="clear" ${st ? '' : 'disabled'} aria-label="Clear status for ${esc(w.name)}">Clear</button>
@@ -722,6 +765,38 @@
     toast.timer = setTimeout(() => t.classList.remove('show'), isError ? 5000 : 2600);
   }
 
+  function ensurePriorityControl() {
+    if (!els.addForm || $('#newWorkoutPriority')) return;
+    const sel = document.createElement('select');
+    sel.id = 'newWorkoutPriority';
+    sel.setAttribute('aria-label', 'New workout priority');
+    sel.style.cssText = 'font:inherit;padding:10px 10px;border:1px solid var(--line);border-radius:10px;background:#fff;';
+    sel.innerHTML = priorityOptions(1);
+    const submitBtn = els.addForm.querySelector('button[type="submit"]');
+    els.addForm.insertBefore(sel, submitBtn || null);
+  }
+
+  function ensureDailySyncButton() {
+    if (!els.header || $('#dailyPushBtn')) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'dailyPushBtn';
+    btn.className = 'ghost';
+    btn.textContent = 'Push Gist';
+    btn.title = 'Manually push current workouts and records to GitHub Gist';
+    btn.style.cssText = 'margin-left:10px;white-space:nowrap;align-self:center;';
+
+    let row = els.header.querySelector('.header-row');
+    if (!row) {
+      row = document.createElement('div');
+      row.className = 'header-row';
+      row.style.cssText = 'display:flex;align-items:center;gap:10px;width:100%;';
+      while (els.header.firstChild) row.appendChild(els.header.firstChild);
+      els.header.appendChild(row);
+    }
+    row.appendChild(btn);
+  }
+
   function ensureGistPanel() {
     if (!els.manager || $('#gistSyncPanel')) return;
     const cfg = GistSync.getConfig();
@@ -748,12 +823,18 @@
 
   function renderGistStatus(cfg = GistSync.getConfig()) {
     const el = $('#gistStatusText');
-    if (!el) return;
-    if (cfg.status === 'syncing') el.textContent = 'Syncing…';
-    else if (cfg.status === 'error') el.textContent = `Error: ${cfg.lastError}`;
-    else if (cfg.lastSyncedAt) el.textContent = `Synced ${new Date(cfg.lastSyncedAt).toLocaleTimeString()}`;
-    else if (cfg.gistId) el.textContent = 'Gist ID set (read-only until token saved)';
-    else el.textContent = 'Not configured';
+    if (el) {
+      if (cfg.status === 'syncing') el.textContent = 'Syncing…';
+      else if (cfg.status === 'error') el.textContent = `Error: ${cfg.lastError}`;
+      else if (cfg.lastSyncedAt) el.textContent = `Synced ${new Date(cfg.lastSyncedAt).toLocaleTimeString()}`;
+      else if (cfg.gistId) el.textContent = 'Gist ID set (read-only until token saved)';
+      else el.textContent = 'Not configured';
+    }
+    const dailyBtn = $('#dailyPushBtn');
+    if (dailyBtn) {
+      dailyBtn.disabled = cfg.status === 'syncing';
+      dailyBtn.textContent = cfg.status === 'syncing' ? 'Pushing…' : 'Push Gist';
+    }
   }
 
   function showTip(text, x, y) {
@@ -859,13 +940,15 @@
     document.body.dataset.page = managing ? 'manage' : v;
 
     els.header.hidden = managing || v !== 'daily';
+    if (!els.header.hidden) ensureDailySyncButton();
     els.statusBtns.forEach(b => b.setAttribute('aria-checked', b.dataset.status === prefs.status ? 'true' : 'false'));
     els.manager.hidden = !managing;
     els.stage.hidden = managing;
 
     els.toolbar.innerHTML = managing ? '' : toolbarMarkup();
     if (managing) {
-      els.hint.textContent = `Statuses shown are for ${DateUtil.short(prefs.date)}. Rename, reorder, clear or delete here; changes update every view.`;
+      ensurePriorityControl();
+      els.hint.textContent = `Statuses shown are for ${DateUtil.short(prefs.date)}. Rename, set priority, reorder, clear or delete here; changes update every view.`;
       els.list.innerHTML = managerListMarkup();
       els.stage.innerHTML = '';
       ensureGistPanel();
@@ -880,6 +963,7 @@
     } else {
       lastBoost = boost();
       els.stage.innerHTML = v === 'daily' ? dailyMarkup() : v === 'monthly' ? monthlyMarkup() : yearlyMarkup();
+      renderGistStatus();
     }
 
     hideTip();
@@ -892,6 +976,19 @@
   }
 
   function wire() {
+    els.header.addEventListener('click', async e => {
+      const btn = e.target.closest('#dailyPushBtn');
+      if (!btn) return;
+      const cfg = GistSync.getConfig();
+      if (!cfg.gistId || !cfg.token) {
+        toast('Set Gist ID and Token in Workouts → GitHub Gist Sync first.', true);
+        return;
+      }
+      const res = await GistSync.pushNow(Store.dataPayload());
+      if (res.ok) toast('Pushed latest changes to Gist.');
+      else toast(res.error || 'Could not push to Gist.', true);
+    });
+
     els.statusBar.addEventListener('click', e => {
       const btn = e.target.closest('.status-btn');
       if (!btn) return;
@@ -959,8 +1056,10 @@
       e.preventDefault();
       const name = els.newWorkout.value.trim();
       if (!name) { els.newWorkout.focus(); return; }
-      Store.addWorkout(name);
+      const prioEl = $('#newWorkoutPriority');
+      Store.addWorkout(name, prioEl ? prioEl.value : 1);
       els.newWorkout.value = '';
+      if (prioEl) prioEl.value = '1';
       render();
       els.newWorkout.focus();
     });
@@ -982,11 +1081,15 @@
       render();
     });
     els.list.addEventListener('change', e => {
-      if (!e.target.classList.contains('name-input')) return;
       const li = e.target.closest('li[data-id]');
       if (!li) return;
-      Store.renameWorkout(li.dataset.id, e.target.value);
-      render();
+      if (e.target.classList.contains('name-input')) {
+        Store.renameWorkout(li.dataset.id, e.target.value);
+        render();
+      } else if (e.target.classList.contains('prio-select')) {
+        Store.setPriority(li.dataset.id, e.target.value);
+        render();
+      }
     });
     els.list.addEventListener('keydown', e => {
       if (!e.target.classList.contains('name-input')) return;
